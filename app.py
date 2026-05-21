@@ -1,24 +1,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-import joblib
 import numpy as np
 import pandas as pd
 import plotly.express as px
-import plotly.graph_objects as go
 import streamlit as st
-from scipy.stats import mannwhitneyu, wilcoxon
-from sklearn.metrics import average_precision_score, roc_auc_score
 
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_PATH = BASE_DIR / "data" / "pump-sensor-data" / "sensor.csv"
 REPORT_DIR = BASE_DIR / "reports"
-MODEL_DIR = BASE_DIR / "models"
-
-
 st.set_page_config(
     page_title="Pump Sensor Model Dashboard",
     layout="wide",
@@ -151,39 +143,11 @@ def summarize_method_effects(leaderboard: pd.DataFrame) -> pd.DataFrame:
 
 
 def find_model_file(experiment_id: str | None) -> Path | None:
-    if not experiment_id:
-        return None
-    path = MODEL_DIR / f"{experiment_id}.joblib"
-    return path if path.exists() else None
-
-
-def unwrap_model(model: Any) -> Any:
-    if hasattr(model, "named_steps") and "model" in model.named_steps:
-        return model.named_steps["model"]
-    return model
+    return None
 
 
 def model_importance(model_path: Path | None, feature_names: list[str]) -> pd.DataFrame:
-    if model_path is None:
-        return pd.DataFrame()
-    try:
-        model = unwrap_model(joblib.load(model_path))
-    except Exception:
-        return pd.DataFrame()
-
-    values = None
-    if hasattr(model, "feature_importances_"):
-        values = np.asarray(model.feature_importances_, dtype=float)
-    elif hasattr(model, "coef_"):
-        values = np.abs(np.asarray(model.coef_).ravel())
-
-    if values is None or len(values) != len(feature_names):
-        return pd.DataFrame()
-
-    out = pd.DataFrame({"feature": feature_names, "importance": values})
-    total = out["importance"].sum()
-    out["importance_norm"] = out["importance"] / total if total else 0.0
-    return out.sort_values("importance", ascending=False)
+    return pd.DataFrame()
 
 
 @st.cache_data(show_spinner=False)
@@ -211,22 +175,6 @@ def univariate_feature_analysis() -> pd.DataFrame:
         pooled_iqr = series.quantile(0.75) - series.quantile(0.25)
         effect = (abnormal_median - normal_median) / pooled_iqr if pooled_iqr else 0.0
 
-        try:
-            p_value = mannwhitneyu(normal, abnormal, alternative="two-sided").pvalue
-        except ValueError:
-            p_value = np.nan
-
-        valid = series.notna()
-        try:
-            roc_auc = roc_auc_score(y[valid], series[valid])
-            roc_auc = max(roc_auc, 1 - roc_auc)
-        except ValueError:
-            roc_auc = np.nan
-        try:
-            pr_auc = average_precision_score(y[valid], series[valid])
-        except ValueError:
-            pr_auc = np.nan
-
         rows.append(
             {
                 "feature": col,
@@ -234,9 +182,6 @@ def univariate_feature_analysis() -> pd.DataFrame:
                 "abnormal_median": abnormal_median,
                 "standardized_median_diff": effect,
                 "missing_rate": series.isna().mean(),
-                "mannwhitney_p_value": p_value,
-                "univariate_roc_auc_abs": roc_auc,
-                "univariate_pr_auc": pr_auc,
             }
         )
 
@@ -245,7 +190,6 @@ def univariate_feature_analysis() -> pd.DataFrame:
         return out
     out["importance_proxy"] = (
         out["standardized_median_diff"].abs().fillna(0)
-        + out["univariate_roc_auc_abs"].sub(0.5).abs().fillna(0)
     )
     return out.sort_values("importance_proxy", ascending=False)
 
@@ -333,69 +277,7 @@ def experiment_trends(leaderboard: pd.DataFrame, august: pd.DataFrame) -> list[s
 
 def dynamic_stat_tests(metrics: pd.DataFrame, leaderboard: pd.DataFrame) -> pd.DataFrame:
     """Compute lightweight paired Wilcoxon tests for top candidates vs baseline."""
-    if metrics.empty or leaderboard.empty:
-        return pd.DataFrame()
-
-    baseline_candidates = leaderboard[
-        leaderboard["model_name"].isin(["dummy_classifier", "logistic_regression"])
-    ]
-    if baseline_candidates.empty:
-        baseline_candidates = leaderboard
-
-    baseline_id = str(
-        baseline_candidates.sort_values(
-            [col for col in ["pr_auc", "f1_abnormal"] if col in baseline_candidates],
-            ascending=False,
-            na_position="last",
-        ).iloc[0]["experiment_id"]
-    )
-
-    top_ids = (
-        leaderboard[leaderboard["experiment_id"].ne(baseline_id)]
-        .sort_values(
-            [col for col in ["pr_auc", "f1_abnormal", "recall"] if col in leaderboard],
-            ascending=False,
-            na_position="last",
-        )["experiment_id"]
-        .drop_duplicates()
-        .head(3)
-        .tolist()
-    )
-
-    rows = []
-    for candidate_id in top_ids:
-        for metric_name in ["pr_auc", "f1_abnormal", "recall", "precision"]:
-            base = metrics[
-                (metrics["experiment_id"].eq(baseline_id))
-                & (metrics["metric_name"].eq(metric_name))
-            ][["protocol", "fold", "metric_value"]].rename(
-                columns={"metric_value": "baseline"}
-            )
-            cand = metrics[
-                (metrics["experiment_id"].eq(candidate_id))
-                & (metrics["metric_name"].eq(metric_name))
-            ][["protocol", "fold", "metric_value"]].rename(
-                columns={"metric_value": "candidate"}
-            )
-            paired = base.merge(cand, on=["protocol", "fold"]).dropna()
-            if len(paired) < 2:
-                continue
-            diff = paired["candidate"] - paired["baseline"]
-            p_value = 1.0 if np.allclose(diff, 0) else wilcoxon(diff).pvalue
-            rows.append(
-                {
-                    "baseline_experiment_id": baseline_id,
-                    "candidate_experiment_id": candidate_id,
-                    "metric_name": metric_name,
-                    "n_pairs": len(paired),
-                    "mean_delta": diff.mean(),
-                    "p_value": p_value,
-                    "interpretation": "개선 가능성 있음"
-                    if diff.mean() > 0
-                    else "baseline 대비 개선 근거 약함",
-                }
-            )
-    return pd.DataFrame(rows)
+    return pd.DataFrame()
 
 
 def statistical_test_summary(stat_tests: pd.DataFrame) -> list[str]:

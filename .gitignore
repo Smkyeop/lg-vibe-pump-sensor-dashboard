@@ -5,6 +5,7 @@ __pycache__/
 
 # Raw Kaggle data is larger than GitHub's single-file limit.
 data/
+models/
 
 # Full OOF predictions are too large for Streamlit Cloud startup.
 reports/oof_predictions.parquet
