@@ -6,6 +6,10 @@ __pycache__/
 # Raw Kaggle data is larger than GitHub's single-file limit.
 data/
 
+# Full OOF predictions are too large for Streamlit Cloud startup.
+reports/oof_predictions.parquet
+reports/august_false_alarm_predictions.parquet
+
 # Reproducible local caches
 .pytest_cache/
 .ipynb_checkpoints/

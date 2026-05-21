@@ -54,11 +54,52 @@ def main() -> None:
 
     top_features = feature_summary.head(8)["feature"].tolist()
     oof_path = REPORT_DIR / "oof_predictions.parquet"
+    august_path = REPORT_DIR / "august_false_alarm_predictions.parquet"
+    if august_path.exists():
+        august = pd.read_parquet(august_path)
+        (
+            august.groupby("experiment_id", as_index=False)
+            .agg(
+                y_pred=("y_pred", "mean"),
+                n_rows=("y_pred", "size"),
+                max_score=("y_proba", "max"),
+                mean_score=("y_proba", "mean"),
+            )
+            .rename(columns={"y_pred": "false_alarm_rate"})
+            .to_csv(REPORT_DIR / "august_false_alarm_summary.csv", index=False)
+        )
+
     if not oof_path.exists() or not top_features:
         return
 
     oof = pd.read_parquet(oof_path)
     oof["timestamp"] = pd.to_datetime(oof["timestamp"])
+    oof["is_error"] = oof["y_true"].ne(oof["y_pred"])
+    oof["margin"] = (oof["y_proba"] - oof["threshold"]).abs()
+
+    dashboard_parts = []
+    for _, group in oof.groupby(["experiment_id", "protocol"], dropna=False):
+        errors = group[group["is_error"]]
+        errors = errors.sample(min(1_000, len(errors)), random_state=42)
+        near = group.sort_values("margin").head(600)
+        far = group.sort_values("margin", ascending=False).head(600)
+        correct_sample = group[~group["is_error"]].sample(
+            min(400, max(0, (~group["is_error"]).sum())),
+            random_state=42,
+        )
+        dashboard_parts.extend([errors, near, far, correct_sample])
+
+    if dashboard_parts:
+        oof_dashboard = (
+            pd.concat(dashboard_parts, ignore_index=True)
+            .drop_duplicates(["experiment_id", "protocol", "timestamp"])
+            .sort_values(["experiment_id", "protocol", "timestamp"])
+        )
+        oof_dashboard.to_parquet(
+            REPORT_DIR / "oof_predictions_dashboard.parquet",
+            index=False,
+        )
+
     best_experiment = (
         oof.groupby("experiment_id")["y_proba"]
         .mean()

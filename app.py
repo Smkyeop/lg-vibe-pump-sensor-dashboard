@@ -54,15 +54,20 @@ def load_sensor_sample(max_rows: int = 220_320) -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def load_artifacts() -> dict[str, pd.DataFrame]:
+    august_summary = read_csv_if_exists(REPORT_DIR / "august_false_alarm_summary.csv")
+    if not august_summary.empty and "false_alarm_rate" in august_summary:
+        august_summary = august_summary.rename(columns={"false_alarm_rate": "y_pred"})
     return {
         "metrics": read_csv_if_exists(REPORT_DIR / "experiment_results.csv"),
         "stat_tests": read_csv_if_exists(REPORT_DIR / "statistical_tests.csv"),
         "events": read_csv_if_exists(REPORT_DIR / "event_level_results.csv"),
         "event_summary": read_csv_if_exists(REPORT_DIR / "event_summary.csv"),
-        "oof": read_parquet_if_exists(REPORT_DIR / "oof_predictions.parquet"),
-        "august": read_parquet_if_exists(
-            REPORT_DIR / "august_false_alarm_predictions.parquet"
+        "oof": read_parquet_if_exists(
+            REPORT_DIR / "oof_predictions_dashboard.parquet"
         ),
+        "august": august_summary
+        if not august_summary.empty
+        else read_parquet_if_exists(REPORT_DIR / "august_false_alarm_predictions.parquet"),
         "feature_univariate": read_csv_if_exists(
             REPORT_DIR / "feature_univariate_analysis.csv"
         ),
