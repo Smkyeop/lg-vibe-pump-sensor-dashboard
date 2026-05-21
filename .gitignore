@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.py[cod]
+.streamlit/secrets.toml
+
+# Raw Kaggle data is larger than GitHub's single-file limit.
+data/
+
+# Reproducible local caches
+.pytest_cache/
+.ipynb_checkpoints/
